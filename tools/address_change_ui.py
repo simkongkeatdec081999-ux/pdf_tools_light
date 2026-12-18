@@ -1,6 +1,7 @@
 """Tool 5 - Change Address: replace the top-left header address block on EVERY page of a PDF.
 The old text is truly removed (redacted), new text uses the same font / size / position."""
 import io
+import zipfile
 
 import streamlit as st
 
@@ -102,6 +103,16 @@ def change_address(pdf_bytes: bytes, new_lines: list[str], pad: float = 2.0) -> 
 
 
 
+def _unique(name, used):
+    """Avoid duplicate file names (same PDF uploaded twice) -> name (2).pdf"""
+    base, ext = name.rsplit(".", 1)
+    out, n = name, 2
+    while out in used:
+        out, n = f"{base} ({n}).{ext}", n + 1
+    used.add(out)
+    return out
+
+
 def render():
     st.subheader("📝 Change Address")
     if fitz is None:
@@ -115,14 +126,42 @@ def render():
                              key="addr_files")
     text = st.text_area("New address (line 1 = bold company name, one row per line)",
                         "\n".join(PRESETS["wellcorp"]), height=200, key="addr_text")
+    suffix = st.text_input("File name suffix", "_PL", key="addr_suffix",
+                           help="PL267340.pdf  ->  PL267340_PL.pdf")
     lines = [l.strip() for l in text.splitlines() if l.strip()]
 
     if files and st.button("Change address", type="primary", key="addr_go"):
-        for f in files:
+        results, used = [], set()
+        bar = st.progress(0.0)
+        for i, f in enumerate(files):
             try:
                 out = change_address(f.getvalue(), lines)
-                name = f.name.rsplit(".", 1)[0] + "_PL.pdf"
-                st.download_button(f"⬇️ {name}", out, file_name=name,
-                                   mime="application/pdf", key=f"addr_dl_{f.name}")
+                name = _unique(f.name.rsplit(".", 1)[0] + suffix + ".pdf", used)
+                results.append((name, out, None))
             except Exception as e:
-                st.error(f"{f.name}: {e}")
+                results.append((f.name, None, str(e)))
+            bar.progress((i + 1) / len(files))
+        bar.empty()
+        st.session_state["addr_results"] = results   # keep after download clicks
+
+    results = st.session_state.get("addr_results")
+    if not results:
+        return
+
+    ok = [(n, d) for n, d, e in results if d]
+    for n, d, e in results:
+        if e:
+            st.error(f"{n}: {e}")
+
+    if ok:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for n, d in ok:
+                z.writestr(n, d)
+        st.success(f"Done - {len(ok)} file(s)")
+        st.download_button(f"📦 Save all ({len(ok)} PDFs) as ZIP", buf.getvalue(),
+                           file_name="address_changed_pdfs.zip", mime="application/zip",
+                           type="primary", key="addr_zip")
+        for i, (n, d) in enumerate(ok):
+            st.download_button(f"⬇️ {n}", d, file_name=n, mime="application/pdf",
+                               key=f"addr_dl_{i}")
