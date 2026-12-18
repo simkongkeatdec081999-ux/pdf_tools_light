@@ -121,7 +121,7 @@ def render():
         for f in files:
             try:
                 out = change_address(f.getvalue(), lines)
-                name = f.name.rsplit(".", 1)[0] + "_new_address.pdf"
+                name = f.name.rsplit(".", 1)[0] + "_PL.pdf"
                 st.download_button(f"⬇️ {name}", out, file_name=name,
                                    mime="application/pdf", key=f"addr_dl_{f.name}")
             except Exception as e:
