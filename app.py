@@ -3,6 +3,7 @@
    2. Bill Apply DAMCO     (ETD loading plan + invoice workbooks -> one waybill sheet per invoice)
    3. FCR Splitter         (combined FCR PDF + ETD Excel -> one FCR PDF per invoice, original layout)
    4. Checklist Invoice Swap (adidas customs checklist PDF -> one copy per invoice number)
+   5. Change Address       (replace the header address block on every page of a PDF)
 
 Run:  streamlit run app.py
 """
@@ -17,6 +18,7 @@ TOOLS = {
     "📦 Bill Apply DAMCO": "billapply_ui",
     "📑 FCR Splitter": "fcr_split_ui",
     "📋 Checklist Invoice Swap": "checklist_swap_ui",
+    "📝 Change Address": "address_change_ui",
 }
 
 st.title("🧰 PDF Tools - Light")
