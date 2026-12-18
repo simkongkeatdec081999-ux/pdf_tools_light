@@ -41,8 +41,10 @@ def _find_header_spans(page):
     return spans
 
 
-def change_address(pdf_bytes: bytes, new_lines: list[str], pad: float = 2.0) -> bytes:
-    """Replace the header address on all pages. Returns new PDF bytes."""
+def change_address(pdf_bytes: bytes, new_lines: list[str], pad: float = 2.0,
+                   tight: bool = False) -> bytes:
+    """Replace the header address on all pages. Returns new PDF bytes.
+    tight=True removes the blank gap between the company name and the address lines."""
     new_lines = [ln for ln in new_lines if ln.strip()]
     if not new_lines:
         raise ValueError("New address is empty.")
@@ -64,6 +66,8 @@ def change_address(pdf_bytes: bytes, new_lines: list[str], pad: float = 2.0) -> 
         body_size = rest[0]["size"] if rest else 7.0
         first_base = first["origin"][1]
         body_base0 = rest[0]["origin"][1] if rest else first_base + 9
+        if tight:  # address lines start right under the company name
+            body_base0 = first_base + body_size * 1.1
         # line pitch from old block
         ys = sorted({round(s["origin"][1], 1) for s in rest})
         pitch = (ys[-1] - ys[0]) / (len(ys) - 1) if len(ys) > 1 else 7.1
@@ -128,6 +132,8 @@ def render():
                         "\n".join(PRESETS["wellcorp"]), height=200, key="addr_text")
     suffix = st.text_input("File name suffix", "_PL", key="addr_suffix",
                            help="PL267340.pdf  ->  PL267340_PL.pdf")
+    tight = st.checkbox("Remove space below company name", value=True, key="addr_tight",
+                        help="Moves the address lines up so there is no gap under the bold name.")
     lines = [l.strip() for l in text.splitlines() if l.strip()]
 
     if files and st.button("Change address", type="primary", key="addr_go"):
@@ -135,7 +141,7 @@ def render():
         bar = st.progress(0.0)
         for i, f in enumerate(files):
             try:
-                out = change_address(f.getvalue(), lines)
+                out = change_address(f.getvalue(), lines, tight=tight)
                 name = _unique(f.name.rsplit(".", 1)[0] + suffix + ".pdf", used)
                 results.append((name, out, None))
             except Exception as e:
