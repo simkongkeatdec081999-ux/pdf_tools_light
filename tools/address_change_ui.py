@@ -2,8 +2,12 @@
 The old text is truly removed (redacted), new text uses the same font / size / position."""
 import io
 
-import pymupdf as fitz  # PyMuPDF  (add "pymupdf" to requirements.txt)
 import streamlit as st
+
+try:
+    import pymupdf as fitz  # PyMuPDF  -> requirements.txt must contain: pymupdf
+except ImportError:  # show a clear message instead of crashing the whole app
+    fitz = None
 
 # ---------------------------------------------------------------- presets ---
 PRESETS = {
@@ -100,6 +104,10 @@ def change_address(pdf_bytes: bytes, new_lines: list[str], pad: float = 2.0) -> 
 
 def render():
     st.subheader("📝 Change Address")
+    if fitz is None:
+        st.error("Missing package **pymupdf**. Add the line `pymupdf` to requirements.txt, "
+                 "commit, then reboot the app.")
+        return
     st.caption("Replaces the top-left header address on every page. "
                "Actual Manufacturer / Consignee boxes are not touched.")
 
