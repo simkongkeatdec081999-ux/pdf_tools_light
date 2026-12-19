@@ -1,7 +1,6 @@
 """Tool 6 - Sign & Stamp: put a company stamp + signature image on the signature block
 ("For and on behalf of ... / Authorized Signature") of every PDF, and optionally swap the
 company name printed under "For and on behalf of".  Original PDF layout is kept."""
-import base64
 import io
 import zipfile
 
@@ -12,14 +11,11 @@ try:
 except ImportError:
     fitz = None
 
-from tools.default_stamp import STAMP_B64
+from tools import default_stamp as DS
 
 ANCHOR = "For and on behalf of"
+SIGN_LABEL = "Authorized Signature"
 NAME_LINE_H = 11.0          # distance from the anchor line to the bottom of the company-name line
-
-
-def default_stamp() -> bytes:
-    return base64.b64decode("".join(STAMP_B64))
 
 
 def white_to_transparent(img_bytes: bytes) -> bytes:
@@ -36,13 +32,21 @@ def white_to_transparent(img_bytes: bytes) -> bytes:
     return out.getvalue()
 
 
-def add_stamp(pdf_bytes: bytes, stamp: bytes, *, width=230.0, dx=0.0, dy=-5.0,
-              last_page_only=False, new_name: str = "", size_hint=7.0):
-    """Returns (pdf_bytes, notes). notes = list of messages about skipped pages."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+def _size(img: bytes):
     from PIL import Image
-    iw, ih = Image.open(io.BytesIO(stamp)).size
-    height = width * ih / iw
+    return Image.open(io.BytesIO(img)).size
+
+
+def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
+              footer: bytes | None = None, *, stamp_w=200.0, stamp_dx=0.0, stamp_dy=2.0,
+              sign_h=46.0, sign_dx=0.0, sign_dy=0.0, foot_dy=0.0,
+              last_page_only=False, new_name: str = ""):
+    """Returns (pdf_bytes, notes). notes = messages about skipped pages.
+    Layers (bottom -> top): stamp text, optional footer (dotted line + 'Authorized Signature(s)'),
+    handwritten signature crossing the printed signature line."""
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    iw, ih = _size(stamp)
+    stamp_h = stamp_w * ih / iw
     notes, done = [], 0
     pages = [doc[-1]] if last_page_only else list(doc)
 
@@ -53,25 +57,47 @@ def add_stamp(pdf_bytes: bytes, stamp: bytes, *, width=230.0, dx=0.0, dy=-5.0,
                 notes.append(f"page {page.number + 1}: signature block ('{ANCHOR}') not found")
             continue
         r = hits[-1]                                   # lowest one on the page
+        labels = [h for h in page.search_for(SIGN_LABEL) if h.y0 > r.y1]
+        label = labels[0] if labels else None
+        line_y = label.y0 - 2 if label else r.y1 + 50  # y of the printed signature line
 
         # 1) swap company name printed under "For and on behalf of"
         if new_name.strip():
             line_rect = fitz.Rect(r.x0 - 2, r.y1 - 0.5, r.x0 + 330, r.y1 + NAME_LINE_H + 2)
-            spans = [s for b in page.get_text("dict", clip=line_rect)["blocks"]
-                     for l in b.get("lines", []) for s in l["spans"] if s["text"].strip()]
+            spans = [sp for b in page.get_text("dict", clip=line_rect)["blocks"]
+                     for l in b.get("lines", []) for sp in l["spans"] if sp["text"].strip()]
             if spans:
                 page.add_redact_annot(line_rect, fill=(1, 1, 1))
                 page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE,
                                       graphics=fitz.PDF_REDACT_LINE_ART_NONE)
                 sp = spans[0]
                 page.insert_text(sp["origin"], new_name.strip(), fontname="helv",
-                                 fontsize=sp["size"] or size_hint, color=(0, 0, 0))
+                                 fontsize=sp["size"] or 7.0, color=(0, 0, 0))
 
-        # 2) stamp + signature, top-left just under the company-name line
-        x0 = r.x0 - 4 + dx
-        y0 = r.y1 + NAME_LINE_H + 2 + dy
-        page.insert_image(fitz.Rect(x0, y0, x0 + width, y0 + height), stream=stamp,
+        # 2) stamp text, just under the company-name line
+        x0 = r.x0 - 4 + stamp_dx
+        y0 = r.y1 + NAME_LINE_H + 2 + stamp_dy
+        page.insert_image(fitz.Rect(x0, y0, x0 + stamp_w, y0 + stamp_h), stream=stamp,
                           overlay=True, keep_proportion=True)
+
+        # 3) optional footer (dotted line + "Authorized Signature(s)") under the printed label
+        if footer:
+            fw_, fh_ = _size(footer)
+            fw = stamp_w * DS.FOOT_W
+            fh = fw * fh_ / fw_
+            fx = x0 + stamp_w * DS.FOOT_DX
+            fy = (label.y1 if label else line_y + 10) + 3 + foot_dy
+            page.insert_image(fitz.Rect(fx, fy, fx + fw, fy + fh), stream=footer,
+                              overlay=True, keep_proportion=True)
+
+        # 4) handwritten signature: sits on the printed line, pen crossing it slightly
+        if sign:
+            sw_, sh_ = _size(sign)
+            sw = sign_h * sw_ / sh_
+            cx = x0 + stamp_w * DS.SIG_CX + sign_dx
+            sy1 = line_y + 4 + sign_dy
+            page.insert_image(fitz.Rect(cx - sw / 2, sy1 - sign_h, cx + sw / 2, sy1),
+                              stream=sign, overlay=True, keep_proportion=True)
         done += 1
 
     if not done:
@@ -91,6 +117,18 @@ def _unique(name, used):
     return out
 
 
+def _upload_layer(label, key, default_bytes):
+    """Optional own image; falls back to the built-in layer."""
+    up = st.file_uploader(label, type=["png", "jpg", "jpeg"], key=key)
+    if up is None:
+        return default_bytes
+    data = up.getvalue()
+    if st.checkbox("Remove white background", value=not up.name.lower().endswith(".png"),
+                   key=key + "_white"):
+        data = white_to_transparent(data)
+    return data
+
+
 def render():
     st.subheader("✍️ Sign & Stamp")
     if fitz is None:
@@ -103,21 +141,31 @@ def render():
     files = st.file_uploader("Upload PDF(s)", type="pdf", accept_multiple_files=True,
                              key="stp_files")
 
-    up = st.file_uploader("Stamp / signature image (optional - default is the Wellcorp stamp)",
-                          type=["png", "jpg", "jpeg"], key="stp_img")
-    if up is not None:
-        stamp = up.getvalue()
-        if st.checkbox("Remove white background", value=not up.name.lower().endswith(".png"),
-                       key="stp_white"):
-            stamp = white_to_transparent(stamp)
-    else:
-        stamp = default_stamp()
-    st.image(stamp, width=260, caption="Stamp preview")
+    c_a, c_b = st.columns(2)
+    with c_a:
+        stamp = _upload_layer("Stamp image (optional - default: Wellcorp stamp)", "stp_stamp",
+                              DS.stamp_png())
+    with c_b:
+        sign = _upload_layer("Signature image (optional - default: built-in signature)", "stp_sign",
+                             DS.sign_png())
+    use_sign = st.checkbox("Add signature", value=True, key="stp_use_sign")
+    use_foot = st.checkbox("Add stamp footer (dotted line + “Authorized Signature(s)”)",
+                           value=False, key="stp_use_foot",
+                           help="Off by default - the PDF already prints its own Authorized Signature label.")
+    pv = st.columns(3)
+    pv[0].image(stamp, width=220, caption="Stamp")
+    if use_sign:
+        pv[1].image(sign, width=70, caption="Signature")
 
-    c1, c2, c3 = st.columns(3)
-    width = c1.slider("Stamp width (pt)", 120, 400, 230, 5, key="stp_w")
-    dx = c2.slider("Move right (pt)", -60, 120, 0, 1, key="stp_dx")
-    dy = c3.slider("Move down (pt)", -60, 80, -5, 1, key="stp_dy")
+    st.markdown("**Position & size**")
+    s1, s2, s3 = st.columns(3)
+    stamp_w = s1.slider("Stamp width (pt)", 100, 400, 200, 5, key="stp_w")
+    stamp_dx = s2.slider("Stamp: move right (pt)", -60, 120, 0, 1, key="stp_dx")
+    stamp_dy = s3.slider("Stamp: move down (pt)", -40, 60, 2, 1, key="stp_dy")
+    g1, g2, g3 = st.columns(3)
+    sign_h = g1.slider("Signature height (pt)", 20, 120, 46, 1, key="stp_sh", disabled=not use_sign)
+    sign_dx = g2.slider("Signature: move right (pt)", -80, 120, 0, 1, key="stp_sdx", disabled=not use_sign)
+    sign_dy = g3.slider("Signature: move down (pt)", -40, 40, 0, 1, key="stp_sdy", disabled=not use_sign)
 
     replace = st.checkbox("Also change company name under “For and on behalf of”", value=True,
                           key="stp_rep")
@@ -132,9 +180,12 @@ def render():
         bar = st.progress(0.0)
         for i, f in enumerate(files):
             try:
-                data, notes = add_stamp(f.getvalue(), stamp, width=width, dx=dx, dy=dy,
-                                        last_page_only=last_only,
-                                        new_name=new_name if replace else "")
+                data, notes = add_stamp(
+                    f.getvalue(), stamp, sign if use_sign else None,
+                    DS.footer_png() if use_foot else None,
+                    stamp_w=stamp_w, stamp_dx=stamp_dx, stamp_dy=stamp_dy,
+                    sign_h=sign_h, sign_dx=sign_dx, sign_dy=sign_dy,
+                    last_page_only=last_only, new_name=new_name if replace else "")
                 name = _unique(f.name.rsplit(".", 1)[0] + suffix + ".pdf", used)
                 results.append((name, data, notes))
             except Exception as e:
