@@ -35,15 +35,11 @@ def white_to_transparent(img_bytes: bytes) -> bytes:
 STAMP_BLUE = (0.27, 0.46, 0.85)
 
 
-def _vector_stamp(page, x0, y0, width, line1, line2, color=STAMP_BLUE):
-    """Crisp, resolution-independent stamp text (no pixels, no missing letters)."""
+def _vector_stamp(page, x0, b1, b2, width, line1, line2, color=STAMP_BLUE):
+    """Crisp, resolution-independent stamp text (b1/b2 = baselines of line 1 / line 2)."""
     fs2 = width / fitz.get_text_length(line2, fontname="tibo", fontsize=1)
-    fs1 = fs2 * 0.92
-    b1 = y0 + fs1 * 0.9
-    b2 = b1 + fs2 * 1.12
-    page.insert_text((x0, b1), line1, fontname="tibi", fontsize=fs1, color=color)
+    page.insert_text((x0, b1), line1, fontname="tibi", fontsize=fs2 * 0.92, color=color)
     page.insert_text((x0, b2), line2, fontname="tibo", fontsize=fs2, color=color)
-    return b2 + fs2 * 0.25
 
 
 def _vector_footer(page, x0, y, width, text="Authorized Signature(s)", color=STAMP_BLUE):
@@ -52,7 +48,7 @@ def _vector_footer(page, x0, y, width, text="Authorized Signature(s)", color=STA
                    dashes="[0.1 1.9] 0", lineCap=1)
     fs = 8.0
     tw = fitz.get_text_length(text, fontname="tibi", fontsize=fs)
-    page.insert_text((x0 + width - tw, y + fs + 2), text, fontname="tibi", fontsize=fs, color=color)
+    page.insert_text((x0 + width - tw, y + fs + 4), text, fontname="tibi", fontsize=fs, color=color)
 
 
 def _size(img: bytes):
@@ -61,8 +57,8 @@ def _size(img: bytes):
 
 
 def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
-              footer: bytes | None = None, *, stamp_w=200.0, stamp_dx=0.0, stamp_dy=2.0,
-              sign_h=38.0, sign_dx=0.0, sign_dy=0.0, foot_dy=0.0,
+              footer: bytes | None = None, *, stamp_w=195.0, stamp_dx=0.0, stamp_dy=0.0,
+              sign_scale=100.0, sign_dx=0.0, sign_dy=0.0, foot_dy=0.0,
               last_page_only=False, new_name: str = "", stamp_mode: str = "image",
               stamp_text=("For and on behalf of", "Wellcorp Holdings Trading HK Limited")):
     """Returns (pdf_bytes, notes). notes = messages about skipped pages.
@@ -99,35 +95,43 @@ def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
                 page.insert_text(sp["origin"], new_name.strip(), fontname="helv",
                                  fontsize=sp["size"] or 7.0, color=(0, 0, 0))
 
-        # 2) stamp text, just under the company-name line
-        x0 = r.x0 - 4 + stamp_dx
-        y0 = r.y1 + NAME_LINE_H + 2 + stamp_dy
-        if vector:
-            _vector_stamp(page, x0, y0, stamp_w, stamp_text[0], stamp_text[1])
-        else:
-            page.insert_image(fitz.Rect(x0, y0, x0 + stamp_w, y0 + stamp_h), stream=stamp,
-                              overlay=True, keep_proportion=True)
+        # Layout follows the sample image: everything is positioned relative to the LEFT END
+        # of the printed signature line (ox) and its y (oy), scaled by z.
+        z = stamp_w / DS.STAMP_W
+        ox = (label.x0 - 2 if label else r.x0 - 2) + stamp_dx
+        oy = line_y + stamp_dy
 
-        # 3) optional footer (dotted line + "Authorized Signature(s)") under the printed label
+        # 2) stamp text (above the printed line)
+        sx0, sy0, sx1, sy1 = DS.STAMP_BOX
+        if vector:
+            _vector_stamp(page, ox + (sx0 + 4) * z, oy - 39.1 * z, oy - 21.6 * z,
+                          (sx1 - sx0 - 8) * z, stamp_text[0], stamp_text[1])
+        else:
+            page.insert_image(fitz.Rect(ox + sx0 * z, oy + sy0 * z, ox + sx1 * z,
+                                        oy + (sy0 * z) + stamp_w * ih / iw),
+                              stream=stamp, overlay=True, keep_proportion=True)
+
+        # 3) optional footer (dotted line + "Authorized Signature(s)") below the printed label
+        fx0, fy0, fx1, fy1 = DS.FOOT_BOX
         if footer and vector:
-            _vector_footer(page, x0, (label.y1 if label else line_y + 10) + 4 + foot_dy, stamp_w)
+            _vector_footer(page, ox + (fx0 + 4) * z, oy + 29.7 * z + foot_dy,
+                           (fx1 - fx0 - 8) * z)
         elif footer:
             fw_, fh_ = _size(footer)
-            fw = stamp_w * DS.FOOT_W
-            fh = fw * fh_ / fw_
-            fx = x0 + stamp_w * DS.FOOT_DX
-            fy = (label.y1 if label else line_y + 10) + 3 + foot_dy
-            page.insert_image(fitz.Rect(fx, fy, fx + fw, fy + fh), stream=footer,
-                              overlay=True, keep_proportion=True)
+            fw = (fx1 - fx0) * z
+            page.insert_image(fitz.Rect(ox + fx0 * z, oy + fy0 * z + foot_dy,
+                                        ox + fx0 * z + fw, oy + fy0 * z + foot_dy + fw * fh_ / fw_),
+                              stream=footer, overlay=True, keep_proportion=True)
 
-        # 4) handwritten signature: centred horizontally on the stamp and vertically in the
-        #    space between the company-name line and the printed signature line
+        # 4) handwritten signature: big loop crossing the printed line, as in the sample
         if sign:
+            gx0, gy0, gx1, gy1 = DS.SIGN_BOX
             sw_, sh_ = _size(sign)
-            sw = sign_h * sw_ / sh_
-            cx = x0 + stamp_w / 2 + sign_dx
-            cy = ((r.y1 + NAME_LINE_H) + line_y) / 2 + sign_dy
-            page.insert_image(fitz.Rect(cx - sw / 2, cy - sign_h / 2, cx + sw / 2, cy + sign_h / 2),
+            sh = (gy1 - gy0) * z * sign_scale / 100
+            sw = sh * sw_ / sh_
+            cx = ox + (gx0 + gx1) / 2 * z + sign_dx
+            cy = oy + (gy0 + gy1) / 2 * z + sign_dy
+            page.insert_image(fitz.Rect(cx - sw / 2, cy - sh / 2, cx + sw / 2, cy + sh / 2),
                               stream=sign, overlay=True, keep_proportion=True)
         done += 1
 
@@ -190,11 +194,11 @@ def render():
 
     st.markdown("**Position & size**")
     s1, s2, s3 = st.columns(3)
-    stamp_w = s1.slider("Stamp width (pt)", 100, 400, 200, 5, key="stp_w")
+    stamp_w = s1.slider("Stamp width (pt)", 100, 400, 195, 5, key="stp_w")
     stamp_dx = s2.slider("Stamp: move right (pt)", -60, 120, 0, 1, key="stp_dx")
-    stamp_dy = s3.slider("Stamp: move down (pt)", -40, 60, 2, 1, key="stp_dy")
+    stamp_dy = s3.slider("Stamp: move down (pt)", -40, 60, 0, 1, key="stp_dy")
     g1, g2, g3 = st.columns(3)
-    sign_h = g1.slider("Signature height (pt)", 20, 120, 38, 1, key="stp_sh", disabled=not use_sign)
+    sign_scale = g1.slider("Signature size (%)", 50, 200, 100, 5, key="stp_sh", disabled=not use_sign)
     sign_dx = g2.slider("Signature: move right (pt)", -80, 120, 0, 1, key="stp_sdx", disabled=not use_sign)
     sign_dy = g3.slider("Signature: move down (pt)", -40, 40, 0, 1, key="stp_sdy", disabled=not use_sign)
 
@@ -215,7 +219,7 @@ def render():
                     f.getvalue(), stamp, sign if use_sign else None,
                     DS.footer_png() if use_foot else None,
                     stamp_w=stamp_w, stamp_dx=stamp_dx, stamp_dy=stamp_dy,
-                    sign_h=sign_h, sign_dx=sign_dx, sign_dy=sign_dy,
+                    sign_scale=sign_scale, sign_dx=sign_dx, sign_dy=sign_dy,
                     last_page_only=last_only, new_name=new_name if replace else "")
                 name = _unique(f.name.rsplit(".", 1)[0] + suffix + ".pdf", used)
                 results.append((name, data, notes))

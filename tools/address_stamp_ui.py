@@ -30,7 +30,7 @@ def render():
     with st.expander("2) Stamp & signature", expanded=True):
         style = st.radio("Stamp style", ["Crisp text (vector) - sharp at any zoom",
                                          "Image - original scanned look"],
-                         horizontal=True, key="both_style")
+                         index=1, horizontal=True, key="both_style")
         vector = style.startswith("Crisp")
         t1, t2 = "For and on behalf of", "Wellcorp Holdings Trading HK Limited"
         if vector:
@@ -47,13 +47,13 @@ def render():
                                  "both_sign", DS.sign_png())
         use_sign = st.checkbox("Add signature", value=True, key="both_use_sign")
         use_foot = st.checkbox("Add stamp footer (dotted line + “Authorized Signature(s)”)",
-                               value=False, key="both_use_foot")
+                               value=True, key="both_use_foot")
         s1, s2, s3 = st.columns(3)
-        stamp_w = s1.slider("Stamp width (pt)", 100, 400, 200, 5, key="both_w")
+        stamp_w = s1.slider("Stamp width (pt)", 100, 400, 195, 5, key="both_w")
         stamp_dx = s2.slider("Stamp: move right (pt)", -60, 120, 0, 1, key="both_dx")
-        stamp_dy = s3.slider("Stamp: move down (pt)", -40, 60, 2, 1, key="both_dy")
+        stamp_dy = s3.slider("Stamp: move down (pt)", -40, 60, 0, 1, key="both_dy")
         g1, g2, g3 = st.columns(3)
-        sign_h = g1.slider("Signature height (pt)", 20, 120, 38, 1, key="both_sh", disabled=not use_sign)
+        sign_scale = g1.slider("Signature size (%)", 50, 200, 100, 5, key="both_sh", disabled=not use_sign)
         sign_dx = g2.slider("Signature: move right (pt)", -80, 120, 0, 1, key="both_sdx", disabled=not use_sign)
         sign_dy = g3.slider("Signature: move down (pt)", -40, 40, 0, 1, key="both_sdy", disabled=not use_sign)
         replace = st.checkbox("Also change company name under “For and on behalf of”",
@@ -76,7 +76,7 @@ def render():
                     data, stamp, sign if use_sign else None,
                     DS.footer_png() if use_foot else None,
                     stamp_w=stamp_w, stamp_dx=stamp_dx, stamp_dy=stamp_dy,
-                    sign_h=sign_h, sign_dx=sign_dx, sign_dy=sign_dy,
+                    sign_scale=sign_scale, sign_dx=sign_dx, sign_dy=sign_dy,
                     last_page_only=last_only, new_name=new_name if replace else "",
                     stamp_mode="vector" if vector else "image", stamp_text=(t1, t2))
                 name = _unique(f.name.rsplit(".", 1)[0] + suffix + ".pdf", used)
