@@ -21,7 +21,21 @@ PRESETS = {
         "HONG KONG",
         "Phone: +85256625419309",
     ],
+    "trax": [
+        "Trax Apparel (Cambodia) Co., Ltd.",
+        "Phum Chong Thnal Khang Kert",
+        "Sangkat Teuk Thla Khan Sen Sok",
+        "Phnom Penh CAMBODIA",
+        "Phone: 023-880442-3",
+        "Fax:023-880534",
+    ],
 }
+PRESET_LABELS = {
+    "wellcorp": "Wellcorp Holdings (Hong Kong)",
+    "trax": "Trax Apparel (Cambodia) - full address",
+    "custom": "Custom (type your own)",
+}
+LABEL_PREFIXES = ("phone:", "fax:")   # drawn as grey label + black value
 
 # Header block search area (fractions of page): top-left corner only,
 # so the "Actual Manufacturer" / "Consignee" boxes below are never touched.
@@ -88,8 +102,9 @@ def change_address(pdf_bytes: bytes, new_lines: list[str], pad: float = 2.0,
                          fontname="hebo", fontsize=title_size, color=(0, 0, 0))
         for i, line in enumerate(new_lines[1:]):
             y = body_base0 + i * pitch
-            if line.lower().startswith("phone:"):
-                label, number = line[:6], line[6:]
+            if line.lower().startswith(LABEL_PREFIXES):
+                cut = line.index(":") + 1
+                label, number = line[:cut], line[cut:]
                 page.insert_text((x0, y), label, fontname="helv",
                                  fontsize=body_size, color=rgb(label_col))
                 w = fitz.get_text_length(label, fontname="helv", fontsize=body_size)
@@ -128,8 +143,17 @@ def render():
 
     files = st.file_uploader("Upload PDF(s)", type="pdf", accept_multiple_files=True,
                              key="addr_files")
+    def _apply_preset():
+        key = st.session_state["addr_preset"]
+        if key in PRESETS:
+            st.session_state["addr_text"] = "\n".join(PRESETS[key])
+
+    if "addr_text" not in st.session_state:
+        st.session_state["addr_text"] = "\n".join(PRESETS["wellcorp"])
+    st.selectbox("Address preset", list(PRESET_LABELS), key="addr_preset",
+                 format_func=PRESET_LABELS.get, on_change=_apply_preset)
     text = st.text_area("New address (line 1 = bold company name, one row per line)",
-                        "\n".join(PRESETS["wellcorp"]), height=200, key="addr_text")
+                        height=200, key="addr_text")
     suffix = st.text_input("File name suffix", "_PL", key="addr_suffix",
                            help="PL267340.pdf  ->  PL267340_PL.pdf")
     tight = st.checkbox("Remove space below company name", value=True, key="addr_tight",
