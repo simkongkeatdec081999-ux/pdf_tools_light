@@ -32,6 +32,29 @@ def white_to_transparent(img_bytes: bytes) -> bytes:
     return out.getvalue()
 
 
+STAMP_BLUE = (0.27, 0.46, 0.85)
+
+
+def _vector_stamp(page, x0, y0, width, line1, line2, color=STAMP_BLUE):
+    """Crisp, resolution-independent stamp text (no pixels, no missing letters)."""
+    fs2 = width / fitz.get_text_length(line2, fontname="tibo", fontsize=1)
+    fs1 = fs2 * 0.92
+    b1 = y0 + fs1 * 0.9
+    b2 = b1 + fs2 * 1.12
+    page.insert_text((x0, b1), line1, fontname="tibi", fontsize=fs1, color=color)
+    page.insert_text((x0, b2), line2, fontname="tibo", fontsize=fs2, color=color)
+    return b2 + fs2 * 0.25
+
+
+def _vector_footer(page, x0, y, width, text="Authorized Signature(s)", color=STAMP_BLUE):
+    """Dotted line + right-aligned 'Authorized Signature(s)' (vector)."""
+    page.draw_line((x0, y), (x0 + width, y), color=color, width=1.3,
+                   dashes="[0.1 1.9] 0", lineCap=1)
+    fs = 8.0
+    tw = fitz.get_text_length(text, fontname="tibi", fontsize=fs)
+    page.insert_text((x0 + width - tw, y + fs + 2), text, fontname="tibi", fontsize=fs, color=color)
+
+
 def _size(img: bytes):
     from PIL import Image
     return Image.open(io.BytesIO(img)).size
@@ -40,12 +63,14 @@ def _size(img: bytes):
 def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
               footer: bytes | None = None, *, stamp_w=200.0, stamp_dx=0.0, stamp_dy=2.0,
               sign_h=46.0, sign_dx=0.0, sign_dy=0.0, foot_dy=0.0,
-              last_page_only=False, new_name: str = ""):
+              last_page_only=False, new_name: str = "", stamp_mode: str = "image",
+              stamp_text=("For and on behalf of", "Wellcorp Holdings Trading HK Limited")):
     """Returns (pdf_bytes, notes). notes = messages about skipped pages.
     Layers (bottom -> top): stamp text, optional footer (dotted line + 'Authorized Signature(s)'),
     handwritten signature crossing the printed signature line."""
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    iw, ih = _size(stamp)
+    vector = stamp_mode == "vector"
+    iw, ih = _size(stamp) if stamp else (1, 1)
     stamp_h = stamp_w * ih / iw
     notes, done = [], 0
     pages = [doc[-1]] if last_page_only else list(doc)
@@ -77,11 +102,16 @@ def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
         # 2) stamp text, just under the company-name line
         x0 = r.x0 - 4 + stamp_dx
         y0 = r.y1 + NAME_LINE_H + 2 + stamp_dy
-        page.insert_image(fitz.Rect(x0, y0, x0 + stamp_w, y0 + stamp_h), stream=stamp,
-                          overlay=True, keep_proportion=True)
+        if vector:
+            _vector_stamp(page, x0, y0, stamp_w, stamp_text[0], stamp_text[1])
+        else:
+            page.insert_image(fitz.Rect(x0, y0, x0 + stamp_w, y0 + stamp_h), stream=stamp,
+                              overlay=True, keep_proportion=True)
 
         # 3) optional footer (dotted line + "Authorized Signature(s)") under the printed label
-        if footer:
+        if footer and vector:
+            _vector_footer(page, x0, (label.y1 if label else line_y + 10) + 4 + foot_dy, stamp_w)
+        elif footer:
             fw_, fh_ = _size(footer)
             fw = stamp_w * DS.FOOT_W
             fh = fw * fh_ / fw_
