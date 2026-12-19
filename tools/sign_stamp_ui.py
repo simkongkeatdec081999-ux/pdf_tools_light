@@ -62,7 +62,7 @@ def _size(img: bytes):
 
 def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
               footer: bytes | None = None, *, stamp_w=200.0, stamp_dx=0.0, stamp_dy=2.0,
-              sign_h=46.0, sign_dx=0.0, sign_dy=0.0, foot_dy=0.0,
+              sign_h=38.0, sign_dx=0.0, sign_dy=0.0, foot_dy=0.0,
               last_page_only=False, new_name: str = "", stamp_mode: str = "image",
               stamp_text=("For and on behalf of", "Wellcorp Holdings Trading HK Limited")):
     """Returns (pdf_bytes, notes). notes = messages about skipped pages.
@@ -120,13 +120,14 @@ def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
             page.insert_image(fitz.Rect(fx, fy, fx + fw, fy + fh), stream=footer,
                               overlay=True, keep_proportion=True)
 
-        # 4) handwritten signature: sits on the printed line, pen crossing it slightly
+        # 4) handwritten signature: centred horizontally on the stamp and vertically in the
+        #    space between the company-name line and the printed signature line
         if sign:
             sw_, sh_ = _size(sign)
             sw = sign_h * sw_ / sh_
-            cx = x0 + stamp_w * DS.SIG_CX + sign_dx
-            sy1 = line_y + 4 + sign_dy
-            page.insert_image(fitz.Rect(cx - sw / 2, sy1 - sign_h, cx + sw / 2, sy1),
+            cx = x0 + stamp_w / 2 + sign_dx
+            cy = ((r.y1 + NAME_LINE_H) + line_y) / 2 + sign_dy
+            page.insert_image(fitz.Rect(cx - sw / 2, cy - sign_h / 2, cx + sw / 2, cy + sign_h / 2),
                               stream=sign, overlay=True, keep_proportion=True)
         done += 1
 
@@ -193,7 +194,7 @@ def render():
     stamp_dx = s2.slider("Stamp: move right (pt)", -60, 120, 0, 1, key="stp_dx")
     stamp_dy = s3.slider("Stamp: move down (pt)", -40, 60, 2, 1, key="stp_dy")
     g1, g2, g3 = st.columns(3)
-    sign_h = g1.slider("Signature height (pt)", 20, 120, 46, 1, key="stp_sh", disabled=not use_sign)
+    sign_h = g1.slider("Signature height (pt)", 20, 120, 38, 1, key="stp_sh", disabled=not use_sign)
     sign_dx = g2.slider("Signature: move right (pt)", -80, 120, 0, 1, key="stp_sdx", disabled=not use_sign)
     sign_dy = g3.slider("Signature: move down (pt)", -40, 40, 0, 1, key="stp_sdy", disabled=not use_sign)
 
