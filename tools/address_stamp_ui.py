@@ -53,7 +53,7 @@ def render():
         stamp_dx = s2.slider("Stamp: move right (pt)", -60, 120, 0, 1, key="both_dx")
         stamp_dy = s3.slider("Stamp: move down (pt)", -40, 60, 2, 1, key="both_dy")
         g1, g2, g3 = st.columns(3)
-        sign_h = g1.slider("Signature height (pt)", 20, 120, 46, 1, key="both_sh", disabled=not use_sign)
+        sign_h = g1.slider("Signature height (pt)", 20, 120, 38, 1, key="both_sh", disabled=not use_sign)
         sign_dx = g2.slider("Signature: move right (pt)", -80, 120, 0, 1, key="both_sdx", disabled=not use_sign)
         sign_dy = g3.slider("Signature: move down (pt)", -40, 40, 0, 1, key="both_sdy", disabled=not use_sign)
         replace = st.checkbox("Also change company name under “For and on behalf of”",
