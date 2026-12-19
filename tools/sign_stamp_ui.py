@@ -51,6 +51,30 @@ def _vector_footer(page, x0, y, width, text="Authorized Signature(s)", color=STA
     page.insert_text((x0 + width - tw, y + fs + 4), text, fontname="tibi", fontsize=fs, color=color)
 
 
+def _replace_signed_by(page, text: str) -> bool:
+    """Replace the company on the line under 'This document has been digitally signed and
+    authorized by' (right-aligned, so the new text keeps the same right edge)."""
+    hits = page.search_for("digitally signed and authorized by")
+    if not hits:
+        return False
+    h = hits[-1]
+    rect = fitz.Rect(h.x0 - 60, h.y1 - 0.5, page.rect.width, h.y1 + 14)
+    spans = [sp for b in page.get_text("dict", clip=rect)["blocks"]
+             for l in b.get("lines", []) for sp in l["spans"]
+             if sp["text"].strip() and sp["bbox"][1] >= h.y1 - 0.5]   # only the line BELOW the sentence
+    spans.sort(key=lambda sp: sp["bbox"][1])
+    if not spans:
+        return False
+    sp = spans[0]
+    bx0, by0, bx1, by1 = sp["bbox"]
+    page.add_redact_annot(fitz.Rect(bx0 - 1, by0 - 1, bx1 + 1, by1 + 1), fill=(1, 1, 1))
+    page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
+    size = sp["size"] or 7.0
+    tw = fitz.get_text_length(text, fontname="helv", fontsize=size)
+    page.insert_text((bx1 - tw, sp["origin"][1]), text, fontname="helv", fontsize=size, color=(0, 0, 0))
+    return True
+
+
 def _size(img: bytes):
     from PIL import Image
     return Image.open(io.BytesIO(img)).size
@@ -59,7 +83,8 @@ def _size(img: bytes):
 def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
               footer: bytes | None = None, *, stamp_w=195.0, stamp_dx=0.0, stamp_dy=0.0,
               sign_scale=100.0, sign_dx=0.0, sign_dy=0.0, foot_dy=0.0,
-              last_page_only=False, new_name: str = "", stamp_mode: str = "image",
+              last_page_only=False, new_name: str = "", signed_by: str = "", draw_stamp: bool = True,
+              stamp_mode: str = "image",
               stamp_text=("For and on behalf of", "Wellcorp Holdings Trading HK Limited")):
     """Returns (pdf_bytes, notes). notes = messages about skipped pages.
     Layers (bottom -> top): stamp text, optional footer (dotted line + 'Authorized Signature(s)'),
@@ -72,9 +97,12 @@ def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
     pages = [doc[-1]] if last_page_only else list(doc)
 
     for page in pages:
+        changed = _replace_signed_by(page, signed_by.strip()) if signed_by.strip() else False
         hits = page.search_for(ANCHOR)
         if not hits:
-            if last_page_only:
+            if changed:
+                done += 1
+            elif last_page_only:
                 notes.append(f"page {page.number + 1}: signature block ('{ANCHOR}') not found")
             continue
         r = hits[-1]                                   # lowest one on the page
@@ -94,6 +122,10 @@ def add_stamp(pdf_bytes: bytes, stamp: bytes, sign: bytes | None = None,
                 sp = spans[0]
                 page.insert_text(sp["origin"], new_name.strip(), fontname="helv",
                                  fontsize=sp["size"] or 7.0, color=(0, 0, 0))
+
+        if not draw_stamp:
+            done += 1
+            continue
 
         # Layout follows the sample image: everything is positioned relative to the LEFT END
         # of the printed signature line (ox) and its y (oy), scaled by z.

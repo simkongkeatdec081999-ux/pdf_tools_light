@@ -10,6 +10,12 @@ from tools.address_change_ui import PRESETS, change_address
 from tools.sign_stamp_ui import _unique, _upload_layer, add_stamp, fitz
 
 
+COMPANIES = {
+    0: ("TRAX APPAREL (CAMBODIA) CO., LTD.", "Trax Apparel (Cambodia) Co., Ltd(29H001)"),
+    1: ("WELLCORP HOLDINGS TRADING HK LTD", "Wellcorp Holdings Trading HK Ltd"),
+}
+
+
 def render():
     st.subheader("⚡ Address + Sign & Stamp")
     if fitz is None:
@@ -56,10 +62,18 @@ def render():
         sign_scale = g1.slider("Signature size (%)", 50, 200, 100, 5, key="both_sh", disabled=not use_sign)
         sign_dx = g2.slider("Signature: move right (pt)", -80, 120, 0, 1, key="both_sdx", disabled=not use_sign)
         sign_dy = g3.slider("Signature: move down (pt)", -40, 40, 0, 1, key="both_sdy", disabled=not use_sign)
-        replace = st.checkbox("Also change company name under “For and on behalf of”",
-                              value=True, key="both_rep")
-        new_name = st.text_input("Company name", "WELLCORP HOLDINGS TRADING HK LTD",
-                                 disabled=not replace, key="both_name")
+        st.markdown("**Company on the signature block** - switches BOTH lines "
+                    "(under “For and on behalf of” and “digitally signed and authorized by”)")
+        company = st.radio("Company", ["1 - Trax", "2 - Wellcorp"], index=1, horizontal=True,
+                           key="both_company", label_visibility="collapsed")
+        cid = 0 if company.startswith("1") else 1
+        n1, n2 = st.columns(2)
+        new_name = n1.text_input("Line 1 - under “For and on behalf of”", COMPANIES[cid][0],
+                                 key=f"both_line1_{cid}")
+        signed_by = n2.text_input("Line 2 - “digitally signed and authorized by”", COMPANIES[cid][1],
+                                  key=f"both_line2_{cid}")
+        draw_stamp = st.checkbox("Add stamp & signature", value=(cid == 1), key=f"both_drawstamp_{cid}",
+                                 help="On by default for Wellcorp, off for Trax.")
         last_only = st.radio("Stamp pages", ["Auto - every page that has the signature block",
                                              "Last page only"], key="both_pages").startswith("Last")
 
@@ -77,7 +91,8 @@ def render():
                     DS.footer_png() if use_foot else None,
                     stamp_w=stamp_w, stamp_dx=stamp_dx, stamp_dy=stamp_dy,
                     sign_scale=sign_scale, sign_dx=sign_dx, sign_dy=sign_dy,
-                    last_page_only=last_only, new_name=new_name if replace else "",
+                    last_page_only=last_only, new_name=new_name, signed_by=signed_by,
+                    draw_stamp=draw_stamp,
                     stamp_mode="vector" if vector else "image", stamp_text=(t1, t2))
                 name = _unique(f.name.rsplit(".", 1)[0] + suffix + ".pdf", used)
                 results.append((name, data, notes))
