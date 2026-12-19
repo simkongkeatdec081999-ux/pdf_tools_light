@@ -1,0 +1,97 @@
+"""Tool 7 - Address + Sign & Stamp: upload PDFs ONCE -> header address changed AND
+stamp + signature added, in one run (re-uses the logic of tools 5 and 6)."""
+import io
+import zipfile
+
+import streamlit as st
+
+from tools import default_stamp as DS
+from tools.address_change_ui import PRESETS, change_address
+from tools.sign_stamp_ui import _unique, _upload_layer, add_stamp, fitz
+
+
+def render():
+    st.subheader("⚡ Address + Sign & Stamp")
+    if fitz is None:
+        st.error("Missing package **pymupdf**. Add the line `pymupdf` to requirements.txt, "
+                 "commit, then reboot the app.")
+        return
+    st.caption("One upload, both jobs: new header address on every page + stamp & signature "
+               "on the signature block.")
+
+    files = st.file_uploader("Upload PDF(s)", type="pdf", accept_multiple_files=True, key="both_files")
+
+    with st.expander("1) Header address", expanded=True):
+        text = st.text_area("New address (line 1 = bold company name, one row per line)",
+                            "\n".join(PRESETS["wellcorp"]), height=190, key="both_addr")
+        tight = st.checkbox("Remove space below company name", value=True, key="both_tight")
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+
+    with st.expander("2) Stamp & signature", expanded=True):
+        c_a, c_b = st.columns(2)
+        with c_a:
+            stamp = _upload_layer("Stamp image (optional - default: Wellcorp stamp)",
+                                  "both_stamp", DS.stamp_png())
+        with c_b:
+            sign = _upload_layer("Signature image (optional - default: built-in signature)",
+                                 "both_sign", DS.sign_png())
+        use_sign = st.checkbox("Add signature", value=True, key="both_use_sign")
+        use_foot = st.checkbox("Add stamp footer (dotted line + “Authorized Signature(s)”)",
+                               value=False, key="both_use_foot")
+        s1, s2, s3 = st.columns(3)
+        stamp_w = s1.slider("Stamp width (pt)", 100, 400, 200, 5, key="both_w")
+        stamp_dx = s2.slider("Stamp: move right (pt)", -60, 120, 0, 1, key="both_dx")
+        stamp_dy = s3.slider("Stamp: move down (pt)", -40, 60, 2, 1, key="both_dy")
+        g1, g2, g3 = st.columns(3)
+        sign_h = g1.slider("Signature height (pt)", 20, 120, 46, 1, key="both_sh", disabled=not use_sign)
+        sign_dx = g2.slider("Signature: move right (pt)", -80, 120, 0, 1, key="both_sdx", disabled=not use_sign)
+        sign_dy = g3.slider("Signature: move down (pt)", -40, 40, 0, 1, key="both_sdy", disabled=not use_sign)
+        replace = st.checkbox("Also change company name under “For and on behalf of”",
+                              value=True, key="both_rep")
+        new_name = st.text_input("Company name", "WELLCORP HOLDINGS TRADING HK LTD",
+                                 disabled=not replace, key="both_name")
+        last_only = st.radio("Stamp pages", ["Auto - every page that has the signature block",
+                                             "Last page only"], key="both_pages").startswith("Last")
+
+    suffix = st.text_input("File name suffix", "_PL", key="both_suffix",
+                           help="PL267340.pdf  ->  PL267340_PL.pdf")
+
+    if files and st.button("Run both jobs", type="primary", key="both_go"):
+        results, used = [], set()
+        bar = st.progress(0.0)
+        for i, f in enumerate(files):
+            try:
+                data = change_address(f.getvalue(), lines, tight=tight)           # job 1
+                data, notes = add_stamp(                                          # job 2
+                    data, stamp, sign if use_sign else None,
+                    DS.footer_png() if use_foot else None,
+                    stamp_w=stamp_w, stamp_dx=stamp_dx, stamp_dy=stamp_dy,
+                    sign_h=sign_h, sign_dx=sign_dx, sign_dy=sign_dy,
+                    last_page_only=last_only, new_name=new_name if replace else "")
+                name = _unique(f.name.rsplit(".", 1)[0] + suffix + ".pdf", used)
+                results.append((name, data, notes))
+            except Exception as e:
+                results.append((f.name, None, [str(e)]))
+            bar.progress((i + 1) / len(files))
+        bar.empty()
+        st.session_state["both_results"] = results
+
+    results = st.session_state.get("both_results")
+    if not results:
+        return
+    ok = [(n, d) for n, d, _ in results if d]
+    for n, d, notes in results:
+        for msg in notes:
+            (st.warning if d else st.error)(f"{n}: {msg}")
+    if ok:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for n, d in ok:
+                z.writestr(n, d)
+        st.success(f"Done - {len(ok)} file(s)")
+        st.download_button(f"📦 Save all ({len(ok)} PDFs) as ZIP", buf.getvalue(),
+                           file_name="address_signed_pdfs.zip", mime="application/zip",
+                           type="primary", key="both_zip")
+        for i, (n, d) in enumerate(ok):
+            st.download_button(f"⬇️ {n}", d, file_name=n, mime="application/pdf",
+                               key=f"both_dl_{i}")
