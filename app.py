@@ -5,6 +5,7 @@
    4. Checklist Invoice Swap (adidas customs checklist PDF -> one copy per invoice number)
    5. Change Address       (replace the header address block on every page of a PDF)
    6. Sign & Stamp         (add stamp + signature under "For and on behalf of")
+   7. Address + Sign & Stamp (both jobs in one upload)
 
 Run:  streamlit run app.py
 """
@@ -21,6 +22,7 @@ TOOLS = {
     "📋 Checklist Invoice Swap": "checklist_swap_ui",
     "📝 Change Address": "address_change_ui",
     "✍️ Sign & Stamp": "sign_stamp_ui",
+    "⚡ Address + Sign & Stamp": "address_stamp_ui",
 }
 
 st.title("🧰 PDF Tools - Light")
