@@ -6,7 +6,7 @@ import zipfile
 import streamlit as st
 
 from tools import default_stamp as DS
-from tools.address_change_ui import PRESETS, change_address
+from tools.address_change_ui import PRESETS, PRESET_LABELS, change_address
 from tools.sign_stamp_ui import _unique, _upload_layer, add_stamp, fitz
 
 
@@ -28,8 +28,17 @@ def render():
     files = st.file_uploader("Upload PDF(s)", type="pdf", accept_multiple_files=True, key="both_files")
 
     with st.expander("1) Header address", expanded=True):
+        def _apply_preset():
+            key = st.session_state["both_preset"]
+            if key in PRESETS:
+                st.session_state["both_addr"] = "\n".join(PRESETS[key])
+
+        if "both_addr" not in st.session_state:
+            st.session_state["both_addr"] = "\n".join(PRESETS["wellcorp"])
+        st.selectbox("Address preset", list(PRESET_LABELS), key="both_preset",
+                     format_func=PRESET_LABELS.get, on_change=_apply_preset)
         text = st.text_area("New address (line 1 = bold company name, one row per line)",
-                            "\n".join(PRESETS["wellcorp"]), height=190, key="both_addr")
+                            height=190, key="both_addr")
         tight = st.checkbox("Remove space below company name", value=True, key="both_tight")
     lines = [l.strip() for l in text.splitlines() if l.strip()]
 
@@ -67,6 +76,10 @@ def render():
         company = st.radio("Company", ["1 - Trax", "2 - Wellcorp"], index=1, horizontal=True,
                            key="both_company", label_visibility="collapsed")
         cid = 0 if company.startswith("1") else 1
+        preset = st.session_state.get("both_preset")
+        if (preset == "trax" and cid == 1) or (preset == "wellcorp" and cid == 0):
+            st.warning("Header address and signature-block company do not match "
+                       "(one is Trax, the other Wellcorp).")
         n1, n2 = st.columns(2)
         new_name = n1.text_input("Line 1 - under “For and on behalf of”", COMPANIES[cid][0],
                                  key=f"both_line1_{cid}")
