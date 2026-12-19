@@ -28,10 +28,20 @@ def render():
     lines = [l.strip() for l in text.splitlines() if l.strip()]
 
     with st.expander("2) Stamp & signature", expanded=True):
+        style = st.radio("Stamp style", ["Crisp text (vector) - sharp at any zoom",
+                                         "Image - original scanned look"],
+                         horizontal=True, key="both_style")
+        vector = style.startswith("Crisp")
+        t1, t2 = "For and on behalf of", "Wellcorp Holdings Trading HK Limited"
+        if vector:
+            v1, v2 = st.columns(2)
+            t1 = v1.text_input("Stamp line 1", t1, key="both_t1")
+            t2 = v2.text_input("Stamp line 2 (company)", t2, key="both_t2")
         c_a, c_b = st.columns(2)
         with c_a:
-            stamp = _upload_layer("Stamp image (optional - default: Wellcorp stamp)",
-                                  "both_stamp", DS.stamp_png())
+            stamp = (DS.stamp_png() if vector else
+                     _upload_layer("Stamp image (optional - default: Wellcorp stamp)",
+                                   "both_stamp", DS.stamp_png()))
         with c_b:
             sign = _upload_layer("Signature image (optional - default: built-in signature)",
                                  "both_sign", DS.sign_png())
@@ -67,7 +77,8 @@ def render():
                     DS.footer_png() if use_foot else None,
                     stamp_w=stamp_w, stamp_dx=stamp_dx, stamp_dy=stamp_dy,
                     sign_h=sign_h, sign_dx=sign_dx, sign_dy=sign_dy,
-                    last_page_only=last_only, new_name=new_name if replace else "")
+                    last_page_only=last_only, new_name=new_name if replace else "",
+                    stamp_mode="vector" if vector else "image", stamp_text=(t1, t2))
                 name = _unique(f.name.rsplit(".", 1)[0] + suffix + ".pdf", used)
                 results.append((name, data, notes))
             except Exception as e:
