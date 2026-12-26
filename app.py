@@ -4,6 +4,7 @@
    3. FCR Splitter         (combined FCR PDF + ETD Excel -> one FCR PDF per invoice, original layout)
    4. Checklist Invoice Swap (adidas customs checklist PDF -> one copy per invoice number)
    5. Address + Sign & Stamp (change header address + add stamp & signature in one upload)
+   6. Declaration vs Invoice   (customs declaration + commercial invoice in one PDF -> match / different table)
 
 Run:  streamlit run app.py
 """
@@ -19,6 +20,7 @@ TOOLS = {
     "📑 FCR Splitter": "fcr_split_ui",
     "📋 Checklist Invoice Swap": "checklist_swap_ui",
     "⚡ Address + Sign & Stamp": "address_stamp_ui",
+    "✅ Declaration vs Invoice": "declaration_check_ui",
 }
 
 st.title("🧰 PDF Tools - Light")
