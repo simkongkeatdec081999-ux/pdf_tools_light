@@ -1,1 +1,3 @@
 fonts-liberation
+tesseract-ocr
+tesseract-ocr-eng
