@@ -1,0 +1,267 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Declaration vs invoice checker</title>
+<meta name="claude:search" content="A checker that compares a Cambodia customs declaration with the commercial invoice in the same PDF. Choose a file and see a table of matching and differing values.">
+<style>
+:root{--bg:#f3f7f5;--card:#fff;--ink:#12251d;--mut:#566b61;--line:#cbdbd2;--g:#08713f;--r:#b3261e;--rb:#fdeceb;--a:#8a5a00;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1a15;--card:#16241d;--ink:#e6f0ea;--mut:#9db2a7;--line:#2d4238;--g:#5fd39a;--r:#ff9d94;--rb:#3a1f1d;--a:#f0bd5c;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1a15;--card:#16241d;--ink:#e6f0ea;--mut:#9db2a7;--line:#2d4238;--g:#5fd39a;--r:#ff9d94;--rb:#3a1f1d;--a:#f0bd5c;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:24px 16px}
+h1{font-size:1.6rem;margin:0 0 4px}p{color:var(--mut);margin:4px 0 16px}
+label{display:block;border:2px dashed var(--g);border-radius:6px;padding:24px;background:var(--card);text-align:center;cursor:pointer}input{display:block;margin:10px auto 0;max-width:100%}
+#sum{font-size:1.2rem;font-weight:700;margin:20px 0 8px}.w{overflow-x:auto}progress{width:100%;accent-color:var(--g)}
+details{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--line);border-radius:8px;margin:12px 0;padding:0 14px}
+details[data-state=ok]{border-left-color:var(--g)}details[data-state=check]{border-left-color:var(--r)}details[data-state=failed]{border-left-color:var(--a)}
+summary{padding:14px 0;font-weight:600;cursor:pointer;overflow-wrap:anywhere}
+label.all{border:0;padding:0 0 10px;text-align:left}label.all input{display:inline;margin:0 6px 0 0}
+details:not(:has(.all input:checked)) tr.ok,details:not(:has(.all input:checked)) table.clean{display:none}.w{margin-bottom:14px}table{border-collapse:collapse;width:100%;background:var(--card)}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}small{display:block;color:var(--mut)}
+.bad td{background:var(--rb)}.ok b{color:var(--g)}.bad b{color:var(--r)}.unread b{color:var(--a)}
+</style></head><body><main>
+<h1>Declaration vs invoice checker</h1><p>Choose one or more PDFs. Each PDF must hold both its declaration and invoices. Digital PDFs are read in your browser. For scanned PDFs and files with several invoices, page images are sent to Claude to be read, so check important values against the paper.</p>
+<label id="drop">Drop PDFs here, or choose them<input type="file" id="f" accept="application/pdf" multiple></label>
+<div id="sum" role="status"></div><progress id="bar" hidden></progress><div id="out"></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script>
+const num=s=>s==null?null:parseFloat(String(s).replace(/,/g,''));
+const norm=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const get=(t,re,i=1)=>{const m=t.match(re);return m?m[i].trim():null};
+const full=s=>norm(String(s||'').replace(/KNITTED|WOVEN/gi,''));
+const base=s=>norm(String(s||'').replace(/KNITTED|WOVEN|(LONG|SHORT)[ -]?SLEEVED?/gi,''));
+// exact name wins; otherwise sleeve length is ignored (MEN'S LONG SLEEVE T-SHIRT counts as MEN'S T-SHIRT)
+const owner=(list,desc,name)=>list.find(x=>String(name(x)).split(/[&+]/).some(n=>full(n)===full(desc)))||list.find(x=>String(name(x)).split(/[&+]/).some(n=>base(n)===base(desc)));
+const words=s=>String(s||'').toUpperCase().split(/\b(?:TEL|FAX|ATTN)\b/)[0].replace(/'/g,'').replace(/([A-Z])(\d)|(\d)([A-Z])/g,'$1$3 $2$4').split(/[^A-Z0-9]+/).filter(Boolean);
+const extraWords=(a,b)=>{const left=[...b];return a.filter(w=>{const i=left.indexOf(w);if(i<0)return true;left.splice(i,1);return false})};
+function addressRow(rows,label,a,b){
+ const x=words(a),y=words(b),onlyD=extraWords(x,y),onlyI=extraWords(y,x),read=x.length&&y.length;
+ rows.push({label,d:a||'not read',i:b||'not read',s:!read?'unread':onlyD.length||onlyI.length?'bad':'ok',
+  note:!read?'':[onlyD.length&&'Only on declaration: '+onlyD.join(' '),onlyI.length&&'Only on invoice: '+onlyI.join(' ')].filter(Boolean).join('. ')});
+}
+// digital PDFs: read the address boxes by their position on the page
+function declBox(items,from,to){
+ const a=items.find(i=>from.test(i.s)),b=a&&items.find(i=>i.y<a.y&&to.test(i.s.trim()));
+ if(!a||!b)return '';
+ const edge=items.filter(i=>/Forms|Occasional|Country LC/.test(i.s)).map(i=>i.x);
+ const right=edge.length?Math.min(...edge)-5:a.x+280;
+ return items.filter(i=>i.y<a.y-3&&i.y>b.y+3&&i.x>=a.x-12&&i.x<right&&!/^(Code|[A-Z]\d{9,})$|Consign/.test(i.s.trim())).map(i=>i.s).join(' ');
+}
+function invoiceBlocks(L){
+ const s=L.findIndex(l=>/CO\., ?LTD/i.test(l)&&!/SOLD TO/i.test(l)),c=L.findIndex(l=>/CONSIGNEE ?:/i.test(l));
+ const take=i=>{const out=[];for(let j=i;i>=0&&j<L.length&&out.length<9;j++){if(j>i&&/^(TEL|FAX|ATTN|Cambodia Dev|BY |COMMERCIAL|MARK)/i.test(L[j]))break;out.push(L[j])}return out.join(' ')};
+ return {exporter:take(s),consignee:take(c).replace(/^.*?CONSIGNEE ?: ?/i,'')};
+}
+const country=s=>{const c=norm(String(s||'').replace(/^THE /i,''));return ({UK:'UNITEDKINGDOM',GB:'UNITEDKINGDOM',GREATBRITAIN:'UNITEDKINGDOM',USA:'UNITEDSTATES',US:'UNITEDSTATES',UNITEDSTATESOFAMERICA:'UNITEDSTATES',HOLLAND:'NETHERLANDS',DE:'GERMANY',NL:'NETHERLANDS'})[c]||c};
+function countryRow(rows,label,a,b){rows.push({label,d:a||'not read',i:b||'not read',s:!a||!b?'unread':country(a)===country(b)?'ok':'bad',note:'box 17 vs the invoice shipping route ("TO …")'})}
+async function readPdf(lib,data){
+ const pdf=await lib.getDocument({data}).promise,pages=[];
+ for(let p=1;p<=pdf.numPages;p++){
+  const c=await(await pdf.getPage(p)).getTextContent();
+  const it=c.items.filter(i=>i.str.trim()&&Math.abs(i.transform[1])<.1).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5]})).sort((a,b)=>b.y-a.y||a.x-b.x);
+  const rows=[];
+  for(const i of it){const r=rows[rows.length-1];r&&Math.abs(r.y-i.y)<3?r.it.push(i):rows.push({y:i.y,it:[i]})}
+  const lines=rows.map(r=>r.it.sort((a,b)=>a.x-b.x).map(i=>i.s).join(' ').replace(/\s+/g,' '));lines.items=it;pages.push(lines);
+ }
+ return pages;
+}
+function compare(pages){
+ let sad=[],inv=[],prev='';const used={d:[],i:[]};
+ pages.forEach((L,n)=>{const t=L.join('\n');let k='';
+  if(/SINGLE ADMINI?STRATIVE|ASYCUDA|Information Page/i.test(t))k='d';
+  else if(/COMMERCIAL INVOICE/i.test(t)||(prev==='i'&&!/PACKING LIST/i.test(t)&&/HTS\.? ?CODE|GRAND TOTAL/i.test(t)))k='i';
+  prev=k;if(k){used[k].push(n+1);(k==='d'?sad:inv).push(...L)}});
+ if(!sad.length||!inv.length)throw Error('Could not find both a customs declaration and a commercial invoice. A scanned (image-only) PDF cannot be read.');
+ const S=sad.join('\n'),I=inv.join('\n');
+ const items=[];let cur;
+ for(const l of sad){
+  const hs=l.match(/(?:^|\s)(\d{8}) 00(?:\s|$)/);
+  if(hs){items.push(cur={hs:hs[1],text:''});continue}
+  if(cur)cur.text+=l+'\n';
+ }
+ for(const x of items){const t=x.text;
+  x.gross=num(get(t,/\bKH\b(?: b)? ([\d,]+\.\d+)/));
+  x.net=num(get(t,/\b\d{4} 000 ([\d,]+\.\d+)/));
+  const q=t.match(/\b(?:NAR|NPR|U|PR|KGM) ([\d,]+) ([\d,]+\.\d{2})/);x.qty=q?num(q[1]):null;x.amt=q?num(q[2]):null;
+  x.val=num(get(t,/INV\/PL:.*?\s(\d{1,3}(?:,\d{3})+)/));
+  x.name=(t.match(/(?:WOMEN|MEN|UNISEX|BOY|GIRL|KID)'?S?\b[^\n]*?&[^\n]*?(?= 4[123] |$)/m)||t.match(/Commercial Description: (.+?)(?= 4[123] |$)/m)||[])[0]||'';
+  x.name=x.name.replace('Commercial Description: ','');
+  x.lines=[];x.iq=0;x.ia=0;x.codes=new Set();
+ }
+ let head=null;const orphan=[],badMath=[];
+ for(const l of inv){
+  const h=l.match(/^(.*?)\s*\(HTS\.? ?CODE\s*:\s*([\d.]+)\)/i);
+  if(h){head={name:h[1],hs:h[2].replace(/\./g,'')};continue}
+  const m=l.match(/(?:^|\s)(\d+) ([\d,]+\.\d{2}) ([\d,]+\.\d{2})$/);
+  if(!m||!head||/TOTAL/i.test(l))continue;
+  const q=+m[1],pr=num(m[2]),a=num(m[3]);
+  if(Math.abs(q*pr-a)>.011)badMath.push(l);
+  const x=owner(items,head.name,s=>s.name);
+  if(!x){orphan.push(head.name);continue}
+  x.iq+=q;x.ia+=a;x.codes.add(head.hs);
+ }
+ const rows=[];
+ const add=(label,d,i,ok,note='')=>rows.push({label,d:d??'not read',i:i??'not read',s:d==null||i==null?'unread':ok?'ok':'bad',note});
+ const same=(l,d,i,tol=.005)=>add(l,d,i,Math.abs(d-i)<=tol);
+ const text=(l,i)=>add(l,i&&norm(S).includes(norm(i))?i:i?'not found on declaration':null,i,i&&norm(S).includes(norm(i)));
+ const ref=S.match(/INV[\/+]PL: ?(\S+) (?:\/|DATE:) ?([\d.]+)/);
+ const no=get(I,/INV\.? ?NO\.? ?:? ?(\S+)/i);
+ add('Invoice number',ref&&ref[1],no,ref&&norm(ref[1])===norm(no));
+ const dm=I.match(/DATE ?: ?([A-Z]+) (\d+) ?, ?(\d{4})/i);
+ const idate=dm?`${dm[2].padStart(2,'0')}.${String('JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC'.indexOf(dm[1].slice(0,3).toUpperCase())/3+1).padStart(2,'0')}.${dm[3]}`:null;
+ add('Invoice date',ref&&ref[2],idate,ref&&ref[2]===idate);
+ const first=pages.find(L=>/Exporter\/Consignor/i.test(L.join(' ')))?.items||[],blocks=invoiceBlocks(inv);
+ const at=first.find(i=>/Country of Destination/i.test(i.s));
+ const dest=at&&first.filter(i=>i.y<at.y-3&&i.y>at.y-30&&Math.abs(i.x-at.x)<40).map(i=>i.s).join(' ').trim();
+ countryRow(rows,'Destination country',dest,get(I,/^BY (?:AIR|SEA|TRUCK|ROAD)\b.*\bTO +(.+)$/im));
+ 
+ addressRow(rows,'Consignee name and address',declBox(first,/Importer\/Consignee/i,/^14$/),blocks.consignee);
+ const cur$=S.match(/\b(USD|EUR|THB|CNY) ([\d,]+\.\d{2}) ([\d,]+\.\d{2,4})/);
+ const tot=I.match(/GRAND TOTAL ?:?[^.]{0,40}?([\d,]+)\s+([\d,]+\.\d{2})/i);
+ const total=cur$?num(cur$[2]):null,rate=cur$?num(cur$[3]):null;
+ same('Total amount',total,tot?num(tot[2]):null);
+ const sum=k=>items.length&&items.every(x=>x[k]!=null)?+items.reduce((a,x)=>a+x[k],0).toFixed(2):null;
+ same('Total quantity',sum('qty'),tot?num(tot[1]):null,0);
+ same('Gross weight, kg',sum('gross'),num(get(I,/TOTAL G\.?W\.? ?: ?([\d,.]*\d)/i)));
+ same('Net weight, kg',sum('net'),num(get(I,/TOTAL N\.?W\.? ?: ?([\d,.]*\d)/i)));
+ same('Cartons',num(get(S,/Number ?& ?Type: ?(\d+)/)),num(get(I,/TOTAL PACKED ?: ?(\d+)/i)),0);
+ items.forEach((x,n)=>{const p=`Item ${n+1} `,has=x.codes.size>0,codes=[...x.codes];
+  add(p+'HS code (first 6 digits)',x.hs,has?codes.join(', '):null,codes.every(c=>c.slice(0,6)===x.hs.slice(0,6)),x.name);
+  same(p+'quantity',x.qty,has?x.iq:null,0);
+  same(p+'amount',x.amt,has?+x.ia.toFixed(2):null);
+  const calc=x.amt!=null&&rate?Math.round(x.amt*rate):null;
+  add(p+'customs value, KHR',x.val?.toLocaleString('en-US'),calc?.toLocaleString('en-US'),Math.abs(x.val-calc)<=1,'right column: item price × exchange rate');
+ });
+ if(orphan.length)add('Invoice lines with no declaration item','none',[...new Set(orphan)].join(', '),false);
+ add('Invoice line arithmetic','qty × price',badMath.length?badMath.join(' | '):'all lines add up',!badMath.length);
+ rows.used=used;
+ return rows;
+}
+
+const PROMPT=`These are scanned pages from one Cambodian export file. One declaration may cover SEVERAL commercial invoices. Copy values exactly as printed; never calculate, correct or guess. Omit what is not on these pages. decl.destination = box 17 country; invoice destination = the country after "TO" in the "BY AIR/SEA FROM ... TO ..." line. Every exporter and consignee value is the company name plus its FULL address, all lines, exactly as spelled (declaration box 2 and box 8; invoice letterhead and CONSIGNEE block). Reply with only this JSON:
+{"decl":{"destination":"","exporter":"","consignee":"","total":0,"rate":0,"cartons":0,"refs":[{"no":"","date":""}],"items":[{"item":1,"hs":"","desc":"","qty":0,"price":0,"value":0,"gross":0,"net":0,"cartons":0,"refs":[{"no":"","date":""}]}]},
+"invoices":[{"destination":"","no":"","date":"","exporter":"","consignee":"","totalQty":0,"total":0,"gross":0,"net":0,"cartons":0,"lines":[{"desc":"","hs":"","qty":0,"price":0,"amount":0}]}]}
+decl = declaration and ASYCUDA information pages. items: hs box 33, cartons "Number & Type", price box 42, value box 46; rate box 23; decl.cartons box 6. refs = every invoice number written after INV or PL (typed text only, ignore handwriting). A comment such as "ITEM 4: INV+PL:..." goes in an items entry with item 4. Invoice numbers not tied to an item go in decl.refs.
+invoices = one entry per COMMERCIAL INVOICE (never packing lists). totalQty and total = the two numbers on the GRAND TOTAL row at the bottom of the table: total is the printed USD figure in the AMOUNT column, which may sit slightly higher or lower than the words GRAND TOTAL. lines = one entry for EVERY row that has its own unit price (one product heading often has several rows with different prices). Never include TOTAL or GRAND TOTAL rows, and never put a group's total quantity or total amount into a line. lines.desc is the product heading above the line. Dates as DD.MM.YYYY, numbers without commas.`;
+const key=s=>String(s||'').replace(/\D/g,'');
+function fill(a,b){for(const k in b){if(k==='refs'||k==='lines'||k==='items')a[k]=(a[k]||[]).concat(b[k]||[]);else if(a[k]==null||a[k]===''||a[k]===0)a[k]=b[k]}return a}
+function merge(all,part){
+ const d=all.decl=all.decl||{},p=part.decl||{},items=d.items||[];
+ for(const x of p.items||[]){const o=items.find(y=>y.item==x.item);o?fill(o,x):items.push(x)}
+ const {items:_,...rest}=p;fill(d,rest);d.items=items;
+ all.invoices=all.invoices||[];
+ for(const v of part.invoices||[]){const o=all.invoices.find(y=>key(y.no)===key(v.no));o?fill(o,v):all.invoices.push(v)}
+ return all;
+}
+function compareData(all){
+ const d=all.decl||{},invs=all.invoices||[],items=(d.items||[]).filter(x=>x.hs).sort((a,b)=>a.item-b.item);
+ if(!items.length||!invs.some(v=>(v.lines||[]).length))throw Error('Could not find both a customs declaration and a commercial invoice in this file.');
+ const rows=[],n=x=>x==null||x===''?null:parseFloat(String(x).replace(/,/g,''));
+ const add=(label,a,b,ok,note='')=>rows.push({label,d:a??'not read',i:b??'not read',s:a==null||b==null?'unread':ok?'ok':'bad',note});
+ const same=(l,a,b,note,t=.005)=>{a=n(a);b=n(b);add(l,a,b,Math.abs(a-b)<=t,note)};
+ const txt=(l,a,b)=>{const x=norm(a),y=norm(b);add(l,a||null,b||null,x===y||(x.length>8&&y.length>8&&(x.includes(y)||y.includes(x))))};
+ const sum=(a,k)=>a.length&&a.every(x=>n(x[k])!=null)?+a.reduce((s,x)=>s+n(x[k]),0).toFixed(2):null;
+ const refs=[...(d.refs||[]),...items.flatMap(x=>x.refs||[])].filter(r=>key(r.no));
+ const declared=[...new Set(refs.map(r=>key(r.no)))],have=invs.map(v=>key(v.no));
+ const missing=declared.filter(k=>!have.includes(k)),extra=invs.filter(v=>declared.length&&!declared.includes(key(v.no)));
+ add('Invoices on declaration found in file',declared.length?`${declared.length} listed`:null,missing.length?'missing: '+missing.join(', '):`${declared.length-missing.length} found`,!missing.length);
+ if(extra.length)add('Invoices not listed on declaration','none',extra.map(v=>v.no).join(', '),false);
+ const mine=declared.length?invs.filter(v=>declared.includes(key(v.no))):invs,note=`right column: sum of ${mine.length} invoice(s)`;
+ for(const v of mine){
+  const r=refs.find(r=>key(r.no)===key(v.no)&&r.date),dt=s=>String(s||'').split(/\D+/).filter(Boolean).map(Number).join('.');
+  if(r)add(`${v.no} date`,r.date,v.date||null,dt(r.date)===dt(v.date));
+  countryRow(rows,`${v.no} destination country`,d.destination,v.destination);addressRow(rows,`${v.no} consignee name and address`,d.consignee,v.consignee);
+  const L=v.lines||[],wrong=L.filter(l=>Math.abs(n(l.qty)*n(l.price)-n(l.amount))>.011);
+  same(`${v.no} lines add up to its total`,sum(L,'amount'),v.total,'left column: sum of lines');
+  if(wrong.length)add(`${v.no} qty × price`,'correct',wrong.map(l=>`${l.qty} × ${l.price} ≠ ${l.amount}`).join(', '),false);
+ }
+ const printed=sum(mine,'total');
+ if(printed==null){const calc=+mine.flatMap(v=>v.lines||[]).reduce((a,l)=>a+n(l.amount),0).toFixed(2);
+  rows.push({label:'Total amount',d:d.total??'not read',i:calc||'not read',s:n(d.total)!=null&&calc&&Math.abs(n(d.total)-calc)>.005?'bad':'unread',note:'Grand total not read; right column is the sum of invoice lines'})}
+ else same('Total amount',d.total,printed,note);
+ same('Total quantity',sum(items,'qty'),sum(mine,'totalQty'),note);
+ same('Gross weight, kg',sum(items,'gross'),sum(mine,'gross'),note);
+ same('Net weight, kg',sum(items,'net'),sum(mine,'net'),note);
+ same('Cartons',d.cartons,sum(mine,'cartons'),note);
+ const listOf=x=>{const k=(x.refs||[]).map(r=>key(r.no));return k.length?mine.filter(v=>k.includes(key(v.no))):mine};
+ const used=new Set();
+ for(const x of items){
+  const g=listOf(x),shared=items.some(y=>y!==x&&listOf(y).some(v=>g.includes(v)));
+  let L=g.flatMap(v=>v.lines||[]);
+  if(shared)L=g.flatMap(v=>(v.lines||[]).filter(l=>owner(items.filter(y=>listOf(y).includes(v)),l.desc,y=>y.desc)===x));
+  L.forEach(l=>used.add(l));
+  const p=`Item ${x.item} `,hs=key(x.hs),codes=[...new Set(L.map(l=>key(l.hs)).filter(Boolean))];
+  const info=`${x.desc}. Invoices: ${g.map(v=>v.no).join(', ')||'none found'}`;
+  add(p+'HS code (first 6 digits)',hs,codes.join(', ')||null,codes.every(c=>c.slice(0,6)===hs.slice(0,6)),info);
+  same(p+'quantity',x.qty,sum(L,'qty'));same(p+'amount',x.price,sum(L,'amount'));
+  if(!shared){same(p+'gross weight, kg',x.gross,sum(g,'gross'));same(p+'net weight, kg',x.net,sum(g,'net'));if(x.cartons)same(p+'cartons',x.cartons,sum(g,'cartons'))}
+  same(p+'customs value, KHR',x.value,n(x.price)!=null&&n(d.rate)!=null?Math.round(n(x.price)*n(d.rate)):null,'right column: item price × exchange rate',1);
+ }
+ const lost=mine.flatMap(v=>(v.lines||[]).filter(l=>!used.has(l)).map(l=>`${v.no} ${l.desc}`));
+ if(lost.length)add('Invoice lines with no declaration item','none',lost.join(', '),false);
+ return rows;
+}
+async function readScan(lib,data,status){
+ const sample=window.claude?await window.claude.use('sample'):null,lim=sample&&await sample.limits().catch(()=>null);
+ if(!lim||!lim.images)throw Error('Reading this file (scanned, or with several invoices) needs Claude, which is not available in this view.');
+ const pdf=await lib.getDocument({data}).promise,size=lim.images.maxCount,all={},used={d:[],i:[]};
+ const shot=async(q,px=1200000)=>{const page=await pdf.getPage(q),base=page.getViewport({scale:1}),vp=page.getViewport({scale:Math.sqrt(px/(base.width*base.height))});
+  const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
+  await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+  return new Promise(r=>c.toBlob(r,'image/jpeg',.9))};
+ const nums=[...Array(pdf.numPages)].map((_,i)=>i+1);
+ for(let s=0;s<nums.length;s+=size){
+  const set=nums.slice(s,s+size);status(`Finding the declaration and invoice pages (${set[0]}–${set[set.length-1]} of ${pdf.numPages})…`);
+  const imgs=[];for(const q of set)imgs.push(await shot(q));
+  const kinds=await sample.json(`Label each of these ${set.length} page images, in order. "d" = Cambodian customs declaration (Single Administrative Document, including continuation sheets) or ASYCUDA information page. "i" = the seller's COMMERCIAL INVOICE, including continuation pages. "x" = anything else (packing list, tax invoice, receipt, waybill, cargo form). Reply with only a JSON array such as ["d","x","i"].`,{images:imgs,modelTier:'default'});
+  set.forEach((q,j)=>{if(used[kinds[j]])used[kinds[j]].push(q)});
+ }
+ if(!used.d.length||!used.i.length)throw Error('Could not find both a customs declaration and a commercial invoice in this file.');
+ const wanted=[...used.d,...used.i].sort((a,b)=>a-b);
+ for(let s=0,step=Math.min(size,4);s<wanted.length;s+=step){
+  status('Reading the declaration and invoice. This can take a minute…');
+  const imgs=[];for(const q of wanted.slice(s,s+step))imgs.push(await shot(q));
+  merge(all,await sample.json(PROMPT,{images:imgs,modelTier:'complex'}));
+ }
+ const lineSum=v=>(v.lines||[]).reduce((a,l)=>a+num(l.amount),0),odd=L=>(L||[]).filter(l=>Math.abs(num(l.qty)*num(l.price)-num(l.amount))>.011).length,doubt=v=>odd(v.lines)>0||num(v.total)==null||!(Math.abs(num(v.total)-lineSum(v))<=.011);
+ if((all.invoices||[]).some(doubt))for(const q of used.i){
+  if(!all.invoices.some(doubt))break;
+  status(`Checking the invoice figures again (page ${q})…`);
+  const t=await sample.json(`This is one commercial invoice page. Find the row labelled GRAND TOTAL at the bottom of the table. Its figures may sit slightly higher or lower than the label, between ruled lines. Copy them exactly as printed; never add up the lines yourself. Use null if the page has no GRAND TOTAL. lines = one entry for EVERY row that has its own unit price (one product heading often has several rows with different prices). Never include TOTAL or GRAND TOTAL rows, and never put a group's total quantity or total amount into a line. desc is the product heading above the row, hs its HTS code. Numbers without commas. Reply with only JSON: {"no":"invoice number","totalQty":null,"total":null,"lines":[{"desc":"","hs":"","qty":0,"price":0,"amount":0}]}`,{images:[await shot(q,2400000)],modelTier:'complex'});
+  const v=all.invoices.find(y=>key(y.no)===key(t.no));
+  if(!v||!doubt(v))continue;
+  if(num(t.total)!=null){v.total=t.total;if(num(t.totalQty)!=null)v.totalQty=t.totalQty}
+  // take the new rows only if they add up to the printed Grand total and are no worse
+  if(t.lines&&t.lines.length&&Math.abs(lineSum(t)-num(v.total))<=.011&&odd(t.lines)<=odd(v.lines))v.lines=t.lines;
+ }
+ all.used=used;return all;
+}
+const $=id=>document.getElementById(id);let run=0;
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+async function check(file,head,out,live){
+ try{const buf=await file.arrayBuffer(),text=await readPdf(pdfjsLib,new Uint8Array(buf.slice(0)));
+  const numbers=text.map(l=>l.join('\n')).filter(t=>/COMMERCIAL INVOICE/i.test(t)).map(t=>(t.match(/INV\.? ?NO\.? ?:? ?(\S+)/i)||[])[1]);
+  const scan=text.some(l=>l.length<3)||new Set(numbers).size>1;
+  let rows;if(scan){const all=await readScan(pdfjsLib,new Uint8Array(buf.slice(0)),m=>{if(live())head.textContent=file.name+': '+m});rows=compareData(all);rows.used=all.used}else rows=compare(text);
+  if(!live())return;
+  const n=s=>rows.filter(r=>r.s===s).length;
+  head.textContent=`${file.name}: ${n('bad')} different, ${n('unread')} not read, ${n('ok')} match. Pages compared: declaration ${rows.used.d.join(', ')}; invoice ${rows.used.i.join(', ')}`;
+  const order={bad:0,unread:1,ok:2},word={bad:'Different',unread:'Check by hand',ok:'Match'};
+  const bad=rows.filter(r=>r.s!=='ok').length;
+  out.innerHTML=`<label class="all"><input type="checkbox"> Show all ${rows.length} checks</label>`+(bad?'':'<p class="none">Everything matches.</p>')+'<div class="w"><table'+(bad?'':' class="clean"')+'><tr><th>Check</th><th>Declaration</th><th>Invoice</th><th>Result</th></tr>'+rows.sort((a,b)=>order[a.s]-order[b.s]).map(r=>`<tr class="${r.s}"><td>${esc(r.label)}<small>${esc(r.note)}</small></td><td>${esc(r.d)}</td><td>${esc(r.i)}</td><td><b>${word[r.s]}</b></td></tr>`).join('')+'</table></div>';
+  return bad?'check':'ok';
+ }catch(e){if(live())head.textContent=file.name+': '+(e.code?'Claude could not read the scan ('+e.code+'). Choose the file again to retry.':e.message);return e.code==='rate_limited'?'stop':'failed'}
+}
+async function go(list){const files=[...list||[]];if(!files.length)return;const me=++run,live=()=>me===run;$('out').innerHTML='';
+ const blocks=files.map(f=>{const card=document.createElement('details'),head=document.createElement('summary'),out=document.createElement('div');head.textContent=f.name+': waiting';card.append(head,out);$('out').append(card);return{f,card,head,out}});
+ let ok=0,flag=0,failed=0;
+ for(let i=0;i<blocks.length;i++){const x=blocks[i];
+  $('sum').textContent=`Checking file ${i+1} of ${files.length}…`;$('bar').hidden=false;$('bar').max=files.length;$('bar').value=i;x.head.textContent=x.f.name+': reading…';
+  const r=await check(x.f,x.head,x.out,live);if(!live())return;
+  x.card.dataset.state=r==='ok'?'ok':r==='check'?'check':'failed';x.card.open=r!=='ok';
+  if(r==='ok')ok++;else if(r==='check')flag++;else failed++;
+  if(r==='stop'){blocks.slice(i+1).forEach(y=>{y.head.textContent=y.f.name+': not checked (usage limit reached, try again later)';failed++});break}
+ }
+ $('bar').hidden=true;$('sum').textContent=`${files.length} file(s): ${ok} all match, ${flag} need checking, ${failed} not checked`;
+}
+$('f').onchange=e=>{go(e.target.files);e.target.value=''};
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();go(e.dataTransfer.files)});
+</script></body></html>
