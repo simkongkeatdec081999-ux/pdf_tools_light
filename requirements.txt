@@ -5,3 +5,5 @@ pdfplumber
 pypdf
 reportlab
 pymupdf
+pytesseract
+pypdfium2
